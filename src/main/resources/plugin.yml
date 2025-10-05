@@ -1,0 +1,17 @@
+name: ShopChestLogger
+version: '${project.version}'
+main: net.azisaba.shopchestlogger.ShopChestLogger
+api-version: '1.15'
+depend:
+  - ShopChest
+
+commands:
+  shopchestlogger:
+    aliases:
+      - shopclogger
+      - scl
+    permission: shopchestlogger.admin
+
+permissions:
+  shopchestlogger.admin:
+    default: op

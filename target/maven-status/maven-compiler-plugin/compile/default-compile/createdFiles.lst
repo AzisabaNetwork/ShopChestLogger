@@ -1,0 +1,5 @@
+net\azisaba\shopchestlogger\ShopChestLogger.class
+net\azisaba\shopchestlogger\ShopLoggerCommand.class
+net\azisaba\shopchestlogger\LogSearcher.class
+net\azisaba\shopchestlogger\PlayerUseShopListener.class
+net\azisaba\shopchestlogger\LogSearcher$SearchCriteria.class
