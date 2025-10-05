@@ -2,6 +2,7 @@ package net.azisaba.shopchestlogger;
 
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -10,9 +11,22 @@ import java.util.stream.Collectors;
 public final class ShopChestLogger extends JavaPlugin {
 
     private List<UUID> adminUuids = new ArrayList<>();
+    private DatabaseManager databaseManager;
 
     @Override
     public void onEnable() {
+        databaseManager = new DatabaseManager(this);
+        try {
+            databaseManager.connect();
+            databaseManager.initializeDatabase();
+        } catch (SQLException | ClassNotFoundException e) {
+            getLogger().severe("データベースの初期化に失敗しました。");
+            e.printStackTrace();
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+
         this.saveDefaultConfig();
         loadAdmins();
 
@@ -28,6 +42,7 @@ public final class ShopChestLogger extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        databaseManager.disconnect();
         this.getLogger().info("ShopChestLogger has been disabled.");
     }
 
@@ -46,6 +61,10 @@ public final class ShopChestLogger extends JavaPlugin {
                 .filter(uuid -> uuid != null)
                 .collect(Collectors.toList());
 
+    }
+
+    public DatabaseManager getDatabaseManager() {
+        return databaseManager;
     }
 
     public List<UUID> getAdminUuids() {

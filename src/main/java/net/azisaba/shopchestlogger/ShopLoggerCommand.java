@@ -1,5 +1,9 @@
 package net.azisaba.shopchestlogger;
 
+import net.md_5.bungee.api.chat.ClickEvent;
+import net.md_5.bungee.api.chat.ComponentBuilder;
+import net.md_5.bungee.api.chat.HoverEvent;
+import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.ChatColor;
 import org.bukkit.World;
 import org.bukkit.command.Command;
@@ -17,11 +21,13 @@ import java.util.stream.Collectors;
 public class ShopLoggerCommand implements CommandExecutor, TabCompleter {
 
     private final ShopChestLogger plugin;
-    private final LogSearcher logSearcher;
+    private final DatabaseManager databaseManager;
+    private final Map<UUID, List<String>> lastSearchResults = new HashMap<>();
+    private static final int RESULTS_PER_PAGE = 8;
 
     public ShopLoggerCommand(ShopChestLogger plugin) {
         this.plugin = plugin;
-        this.logSearcher = new LogSearcher(plugin);
+        this.databaseManager = plugin.getDatabaseManager();
     }
 
     @Override
@@ -130,30 +136,108 @@ public class ShopLoggerCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(ChatColor.RED + "このコマンドを実行する権限がありません。");
             return;
         }
+        if (args.length == 1) {
+            try {
+                int page = Integer.parseInt(args[0]);
+                handlePageFlip(sender, page);
+                return;
+            } catch (NumberFormatException e) {
+            }
+        }
+        handleNewSearch(sender, args);
+    }
 
+    private void handleNewSearch(CommandSender sender, String[] args) {
         if (Arrays.stream(args).anyMatch(arg -> arg.toLowerCase().startsWith("radius:")) && !(sender instanceof Player)) {
             sender.sendMessage(ChatColor.RED + "radiusオプションはプレイヤーのみが使用できます。");
             return;
         }
 
-        LogSearcher.SearchCriteria criteria = new LogSearcher.SearchCriteria();
+        DatabaseManager.SearchCriteria criteria = new DatabaseManager.SearchCriteria();
         if (!parseLookupArgs(sender, args, criteria)) {
             return;
         }
 
         sender.sendMessage(ChatColor.YELLOW + "ログを検索しています...");
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
-            List<String> results = logSearcher.searchLogs(criteria);
-            sender.sendMessage(ChatColor.GREEN + "--- ログ検索結果 (" + results.size() + "件) ---");
-            if (results.isEmpty()) {
-                sender.sendMessage(ChatColor.GRAY + "指定された条件に一致するログは見つかりませんでした。");
-            } else {
-                results.forEach(sender::sendMessage);
+            DatabaseManager.SearchResult searchResult = databaseManager.searchLogs(criteria);
+            List<String> results = searchResult.formattedResults;
+
+            if (sender instanceof Player) {
+                lastSearchResults.put(((Player) sender).getUniqueId(), results);
             }
+
+            displayPage(sender, results, 1);
         });
     }
 
-    private boolean parseLookupArgs(CommandSender sender, String[] args, LogSearcher.SearchCriteria criteria) {
+    private void handlePageFlip(CommandSender sender, int page) {
+        if (!(sender instanceof Player)) {
+            sender.sendMessage(ChatColor.RED + "ページめくり機能はプレイヤーのみ使用できます。");
+            return;
+        }
+        Player player = (Player) sender;
+        List<String> cachedResults = lastSearchResults.get(player.getUniqueId());
+
+        if (cachedResults == null) {
+            player.sendMessage(ChatColor.RED + "表示する検索結果がありません。初めに/scl lookup <条件>で検索してください。");
+            return;
+        }
+        displayPage(player, cachedResults, page);
+    }
+
+    private void displayPage(CommandSender sender, List<String> results, int page) {
+        int totalResults = results.size();
+        if (totalResults == 0) {
+            sender.sendMessage(ChatColor.GREEN + "--- ログ検索結果 (0件) ---");
+            sender.sendMessage(ChatColor.GRAY + "指定された条件に一致するログは見つかりませんでした。");
+            return;
+        }
+
+        int totalPages = (int) Math.ceil((double) totalResults / RESULTS_PER_PAGE);
+        if (page < 1 || page > totalPages) {
+            sender.sendMessage(ChatColor.RED + "無効なページ番号です。 (1-" + totalPages + ")");
+            return;
+        }
+
+        sender.sendMessage(ChatColor.GREEN + "--- ログ検索結果 ("+totalResults+"件) ページ (" + page + "/" + totalPages + ") ---");
+
+        int startIndex = (page - 1) * RESULTS_PER_PAGE;
+        int endIndex = Math.min(startIndex + RESULTS_PER_PAGE, totalResults);
+
+        for (int i = startIndex; i < endIndex; i++) {
+            sender.sendMessage(results.get(i));
+        }
+
+        if (sender instanceof Player) {
+            Player player = (Player) sender;
+            TextComponent navigation = new TextComponent("");
+
+            if (page > 1) {
+                TextComponent prev = new TextComponent("§a<< 前のページ ");
+                prev.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/scl lookup " + (page - 1)));
+                prev.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§fページ " + (page - 1) + " を表示").create()));
+                navigation.addExtra(prev);
+            } else {
+                navigation.addExtra(new TextComponent("§7<< 前のページ "));
+            }
+
+            navigation.addExtra(new TextComponent("§e(" + page + "/" + totalPages + ")"));
+
+            if (page < totalPages) {
+                TextComponent next = new TextComponent(" §a次のページ >>");
+                next.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/scl lookup " + (page + 1)));
+                next.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§fページ " + (page + 1) + " を表示").create()));
+                navigation.addExtra(next);
+            } else {
+                navigation.addExtra(new TextComponent(" §7次のページ >>"));
+            }
+
+            player.spigot().sendMessage(navigation);
+        }
+    }
+
+    private boolean parseLookupArgs(CommandSender sender, String[] args, DatabaseManager.SearchCriteria criteria) {
         for (String arg : args) {
             String[] parts = arg.split(":", 2);
             if (parts.length != 2) {
@@ -166,6 +250,12 @@ public class ShopLoggerCommand implements CommandExecutor, TabCompleter {
             switch (key) {
                 case "player": criteria.playerName = value; break;
                 case "uuid": criteria.playerUuid = value; break;
+                case "vendor":
+                    criteria.vendorName = value;
+                    break;
+                case "vendoruuid":
+                    criteria.vendorUuid = value;
+                    break;
                 case "type":
                     if (!value.equalsIgnoreCase("buy") && !value.equalsIgnoreCase("sell")) {
                         sender.sendMessage(ChatColor.RED + "typeにはbuyまたはsellを指定してください。");
@@ -225,7 +315,7 @@ public class ShopLoggerCommand implements CommandExecutor, TabCompleter {
             String lastArg = args[args.length - 1];
 
             if (!lastArg.contains(":")) {
-                List<String> options = new ArrayList<>(Arrays.asList("player:", "uuid:", "type:", "include:", "time:", "date:", "radius:", "world:"));
+                List<String> options = new ArrayList<>(Arrays.asList("player:", "uuid:", "vendor:", "vendoruuid:", "type:", "include:", "time:", "date:", "radius:", "world:"));
                 List<String> usedOptions = Arrays.stream(args, 1, args.length - 1)
                         .map(s -> s.split(":")[0].toLowerCase())
                         .collect(Collectors.toList());
@@ -247,6 +337,17 @@ public class ShopLoggerCommand implements CommandExecutor, TabCompleter {
                                 .collect(Collectors.toList()));
                         break;
                     case "uuid":
+                        valueSuggestions.addAll(plugin.getServer().getOnlinePlayers().stream()
+                                .map(p -> p.getUniqueId().toString())
+                                .collect(Collectors.toList()));
+                        break;
+                    case "vendor":
+                        valueSuggestions.add("AdminShop"); // AdminShopも候補に入れる
+                        valueSuggestions.addAll(plugin.getServer().getOnlinePlayers().stream()
+                                .map(Player::getName)
+                                .collect(Collectors.toList()));
+                        break;
+                    case "vendoruuid":
                         valueSuggestions.addAll(plugin.getServer().getOnlinePlayers().stream()
                                 .map(p -> p.getUniqueId().toString())
                                 .collect(Collectors.toList()));

@@ -6,7 +6,7 @@
 
   <groupId>net.azisaba</groupId>
   <artifactId>ShopChestLogger</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <packaging>jar</packaging>
 
   <name>ShopChestLogger</name>
@@ -76,6 +76,12 @@
           <artifactId>ShopChest</artifactId>
           <version>1.13-SNAPSHOT</version>
           <scope>provided</scope>
+      </dependency>
+      <dependency>
+          <groupId>org.xerial</groupId>
+          <artifactId>sqlite-jdbc</artifactId>
+          <version>3.45.3.0</version>
+          <scope>compile</scope>
       </dependency>
   </dependencies>
 </project>
